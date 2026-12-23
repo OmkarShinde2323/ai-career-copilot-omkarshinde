@@ -40,17 +40,30 @@ module.exports = async (req, res) => {
     return res.status(400).json({ error: 'Resume or job description is missing, too short or too long' });
   }
 
-  try {
-    const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: `${SYSTEM_PROMPT}\n\nResume:\n${resume}\n\nJob Description:\n${jobDesc}` }] }],
-        generationConfig: { maxOutputTokens: 8192, responseMimeType: 'application/json' }
-      })
-    });
-    res.status(r.status).json(await r.json());
-  } catch (e) {
-    res.status(502).json({ error: 'Could not reach Gemini. Try again.' });
+  const models = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'];
+  const body = JSON.stringify({
+    contents: [{ parts: [{ text: `${SYSTEM_PROMPT}\n\nResume:\n${resume}\n\nJob Description:\n${jobDesc}` }] }],
+    generationConfig: { maxOutputTokens: 8192, responseMimeType: 'application/json' }
+  });
+
+  let status = 502;
+  let data = { error: 'Could not reach Gemini. Try again.' };
+  for (const model of models) {
+    try {
+      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+        body,
+        signal: AbortSignal.timeout(18000) // give up on a slow model
+      });
+      status = r.status;
+      data = await r.json();
+      if (![404, 429, 500, 503].includes(status)) break;
+    } catch (e) {
+      console.error(model, e.message);
+      status = 502;
+      data = { error: 'Gemini took too long or could not be reached. Try again.' };
+    }
   }
+  res.status(status).json(data);
 };
